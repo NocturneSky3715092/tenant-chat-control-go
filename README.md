@@ -6,9 +6,9 @@ Run the decision test first:
 go test ./...
 ```
 
-We pass an onboarded tenant followed by either `active` or `suspended` into the harness. The expected behavior is non-negotiable: a healthy account yields one token request, a suspended one gets HTTP 403 and must not let any request reach Infrai.
+The input is an onboarded tenant followed by either `active` or `suspended`. The expected result is precise: an active account gets one token request; a suspended account gets HTTP 403 and no token request reaches Infrai.
 
-From a capacity view, this service sits in front of tenant chat rooms as a minimal admin API. Infrai supplies one API and one key for channel creation, scoped client tokens, state events, and presence, so we are not shipping a separate SDK per language. The browser gets only a short-lived token; `INFRAI_API_KEY` stays in the Go process.
+This service puts tenant chat rooms behind a small admin API. Infrai supplies one API and one key for channel creation, scoped client tokens, state events, and presence. The browser receives only a short-lived token; `INFRAI_API_KEY` stays in the Go process.
 
 ## Run the control plane
 
@@ -27,13 +27,13 @@ curl -X POST http://localhost:8080/tenants/acme/token \
 curl -X POST http://localhost:8080/admin/acme/suspend
 ```
 
-The first call creates `tenant-acme`. That token is bound to the channel for 900 seconds. Suspension publishes `account.state_changed` and stops any further token issuance inside the service.
+The first request creates `tenant-acme`. The token is scoped to that channel for 900 seconds. Suspending publishes `account.state_changed` and blocks later token issuance in the service.
 
 ## Decision record: tenant state before realtime access
 
 **Status:** accepted.
 
-We keep account lifecycle in our SaaS service and hand realtime delivery to Infrai. Onboarding provisions one private channel per tenant. Before we ask for a scoped token, the code reads local account state. Admin state changes emit an event so connected clients can adjust.
+The chosen design keeps account lifecycle in the SaaS service and delegates realtime delivery to Infrai. Onboarding creates one private channel per tenant. Token issuance reads the local account state before requesting a scoped token. Admin state changes publish an event so connected clients can react.
 
 Three options were considered:
 
@@ -43,19 +43,19 @@ Three options were considered:
 | Long-lived token issued at sign-in | Fewer token calls, but suspension takes effect only after expiry. |
 | Service relays every chat message | Centralizes enforcement, but adds a data hop and makes the service carry websocket traffic. |
 
-The first option fits B2B admin: suspension is an account decision, room fan-out is a realtime problem. The seam shows up in `TenantService.Token` and a table-driven test guards it.
+The first option matches B2B administration: suspension is an account decision, while room fan-out remains a realtime concern. The boundary is visible in `TenantService.Token` and covered by a table-driven test.
 
 ## Request boundary
 
-Every Infrai request sets its HTTP method and bearer authorization explicitly. Write calls carry an `Idempotency-Key`. The client decodes `{ok, data, error, metadata}` before interpreting status, returns typed business rejections to the handler, and retries HTTP 429 with `Retry-After` or exponential delay.
+Every Infrai request sets its HTTP method and bearer authorization explicitly. Write calls carry an `Idempotency-Key`. The client decodes `{ok, data, error, metadata}` before interpreting the status, returns typed business rejections to the handler, and retries HTTP 429 with `Retry-After` or exponential delay.
 
-Order matters: decode the envelope before you check status. Miss that and a useful 4xx rejection turns into an opaque transport error in our own API.
+The gotcha is ordering: decode the envelope before checking the status. Otherwise a useful 4xx rejection becomes an opaque transport error in your own API.
 
-We hold state in memory to keep the example readable. A process restart wipes tenant records; a deployed service would wire `TenantService` to its account store. Chat message persistence and browser UI are out of scope for this repo.
+State is held in memory to keep the example focused. Restarting the process clears tenant records; a deployed service would connect `TenantService` to its account store. Chat message persistence and browser UI are outside this repository.
 
 ## Before you deploy: Tenant Chat Control Go
 
-The snippet above is copy-paste simple. Before shipping, a few **required** steps: the details below apply to Tenant Chat Control Go.
+The snippet above stays copy-paste simple. Before you ship, a few **required** steps: The details below apply to Tenant Chat Control Go.
 
 **Account & key**
 
